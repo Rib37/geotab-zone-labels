@@ -4,13 +4,15 @@
   <meta charset="utf-8" />
   <title>Persistent Zone Labels</title>
   <style>
-    body {
+    html, body {
       margin: 0;
       padding: 0;
+      width: 100%;
+      height: 100%;
       background: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #pzl-drawer {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       padding: 16px;
       color: #1f2937;
       box-sizing: border-box;
@@ -82,13 +84,11 @@
       <input type="checkbox" id="pzl-toggle-empty" checked />
     </div>
     <button id="pzl-refresh-btn" class="pzl-btn">Refresh Zones & Vehicles</button>
-    <div id="pzl-status-box">Status: Waiting for MyGeotab map...</div>
+    <div id="pzl-status-box">Status: Ready</div>
   </div>
 
   <script>
     (function () {
-      "use strict";
-
       function setStatus(msg, isError) {
         var box = document.getElementById("pzl-status-box");
         if (!box) return;
@@ -99,11 +99,7 @@
         }
       }
 
-      window.onerror = function (msg, url, line) {
-        setStatus("Error at line " + line + ": " + msg, true);
-      };
-
-      function createAddIn(elt, service) {
+      function addInFactory(arg1, arg2) {
         var zonesCache = [];
         var badgeIds = [];
         var pollTimer = null;
@@ -112,9 +108,8 @@
         var isActive = false;
         var POLL_INTERVAL_MS = 15000;
 
-        // Support both Map Add-In (service.api) and standard Add-In (api passed directly)
-        var apiRef = (service && service.api) ? service.api : elt;
-        var canvasRef = (service && service.canvas) ? service.canvas : null;
+        var apiRef = (arg2 && arg2.api) ? arg2.api : ((arg1 && arg1.call) ? arg1 : null);
+        var canvasRef = (arg2 && arg2.canvas) ? arg2.canvas : null;
 
         function computeCentroid(points) {
           if (!points || points.length === 0) return null;
@@ -157,7 +152,7 @@
         }
 
         function clearBadges() {
-          if (!canvasRef) return;
+          if (!canvasRef || typeof canvasRef.remove !== "function") return;
           for (var i = 0; i < badgeIds.length; i++) {
             try { canvasRef.remove(badgeIds[i]); } catch (e) {}
           }
@@ -190,8 +185,8 @@
         function renderBadges(occupancyCounts) {
           clearBadges();
           if (!isVisible) return;
-          if (!canvasRef) {
-            setStatus("Connected, but map canvas API is unavailable.", true);
+          if (!canvasRef || typeof canvasRef.add !== "function") {
+            setStatus("Drawer active, but map canvas API not exposed in this frame.", true);
             return;
           }
 
@@ -218,7 +213,7 @@
               });
               badgeIds.push(elementId);
             } catch (err) {
-              setStatus("Canvas badge error: " + err.message, true);
+              setStatus("Badge error: " + err.message, true);
             }
           }
         }
@@ -261,20 +256,20 @@
 
               updateDrawerStats(Object.keys(occupancyCounts).length, totalVehiclesInZones);
               renderBadges(occupancyCounts);
-              setStatus("Active (" + zonesCache.length + " zones loaded)");
+              setStatus("Active (" + zonesCache.length + " zones)");
             },
             function (err) {
-              setStatus("Vehicle poll failed: " + JSON.stringify(err), true);
+              setStatus("Vehicle poll error", true);
             }
           );
         }
 
         function loadZones() {
           if (!apiRef) {
-            setStatus("No MyGeotab API object found.", true);
+            setStatus("Waiting for API handle...", true);
             return;
           }
-          setStatus("Loading zones from MyGeotab...");
+          setStatus("Loading zones...");
           apiRef.call(
             "Get",
             { typeName: "Zone" },
@@ -292,7 +287,7 @@
               pollOccupancy();
             },
             function (err) {
-              setStatus("Zone load failed: " + JSON.stringify(err), true);
+              setStatus("Zone load failed", true);
             }
           );
         }
@@ -325,12 +320,14 @@
         return {
           initialize: function (freshApi, state, callback) {
             if (freshApi && freshApi.call) apiRef = freshApi;
+            if (state && state.canvas) canvasRef = state.canvas;
             bindDrawerEvents();
-            setStatus("Initialized!");
+            setStatus("Initialized");
             if (typeof callback === "function") callback();
           },
           focus: function (freshApi, state) {
             if (freshApi && freshApi.call) apiRef = freshApi;
+            if (state && state.canvas) canvasRef = state.canvas;
             isActive = true;
             loadZones();
             if (pollTimer) clearInterval(pollTimer);
@@ -347,12 +344,11 @@
         };
       }
 
-      window.geotab = window.geotab || {};
-      window.geotab.addin = window.geotab.addin || {};
-
-      // Register under both possible camelCase names so MyGeotab always finds it
-      window.geotab.addin.persistentZoneLabels = createAddIn;
-      window.geotab.addin.zoneLabels = createAddIn;
+      // Attach directly onto the existing frozen geotab.addin object without reassigning it
+      if (typeof geotab !== "undefined" && geotab.addin) {
+        geotab.addin.persistentZoneLabels = addInFactory;
+        geotab.addin.zoneLabels = addInFactory;
+      }
     })();
   </script>
 </body>
