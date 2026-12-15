@@ -74,6 +74,34 @@
         }
       }
 
+      // Universal MyGeotab API wrapper (supports both Promise-based and callback-based api.call)
+      function geotabGet(typeName, onSuccess, onError) {
+        if (!apiRef || typeof apiRef.call !== "function") {
+          if (onError) onError(new Error("API not ready"));
+          return;
+        }
+        var settled = false;
+        function finishOk(res) {
+          if (settled) return;
+          settled = true;
+          if (onSuccess) onSuccess(res);
+        }
+        function finishErr(err) {
+          if (settled) return;
+          settled = true;
+          if (onError) onError(err);
+        }
+
+        try {
+          var maybePromise = apiRef.call("Get", { typeName: typeName }, finishOk, finishErr);
+          if (maybePromise && typeof maybePromise.then === "function") {
+            maybePromise.then(finishOk).catch(finishErr);
+          }
+        } catch (ex) {
+          finishErr(ex);
+        }
+      }
+
       function computeCentroid(points) {
         if (!points || points.length === 0) return null;
         var sumLat = 0, sumLng = 0;
@@ -149,7 +177,7 @@
         clearBadges();
         if (!isVisible) return;
         if (!canvasRef || typeof canvasRef.add !== "function") {
-          setStatus("Zones loaded (" + zonesCache.length + "), no map canvas object.", true);
+          setStatus("Zones loaded (" + zonesCache.length + "), but canvas API unavailable.", true);
           return;
         }
 
@@ -196,15 +224,15 @@
       function pollOccupancy() {
         if (zonesCache.length === 0 || !apiRef) return;
 
-        apiRef.call(
-          "Get",
-          { typeName: "DeviceStatusInfo" },
+        geotabGet(
+          "DeviceStatusInfo",
           function (statuses) {
+            var list = statuses || [];
             var occupancyCounts = {};
             var totalVehiclesInZones = 0;
 
-            for (var i = 0; i < statuses.length; i++) {
-              var status = statuses[i];
+            for (var i = 0; i < list.length; i++) {
+              var status = list[i];
               if (typeof status.latitude !== "number" || typeof status.longitude !== "number") {
                 continue;
               }
@@ -235,10 +263,18 @@
           return;
         }
         setStatus("Loading zones...");
-        apiRef.call(
-          "Get",
-          { typeName: "Zone" },
+        var gotResponse = false;
+
+        setTimeout(function () {
+          if (!gotResponse) {
+            setStatus("Zone API call timed out — click Refresh to retry.", true);
+          }
+        }, 8000);
+
+        geotabGet(
+          "Zone",
           function (rawZones) {
+            gotResponse = true;
             zonesCache = [];
             var list = rawZones || [];
             for (var i = 0; i < list.length; i++) {
@@ -250,10 +286,12 @@
               }
             }
             updateDrawerStats(0, 0);
+            setStatus("Loaded " + zonesCache.length + " zones, checking vehicles...");
             pollOccupancy();
           },
           function (err) {
-            setStatus("Zone load error: " + (err && err.message ? err.message : "failed"), true);
+            gotResponse = true;
+            setStatus("Zone load error: " + (err && err.message ? err.message : JSON.stringify(err)), true);
           }
         );
       }
