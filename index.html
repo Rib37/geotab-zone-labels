@@ -86,6 +86,7 @@
       var canvasRef = null;
       var mapRef = null;
       var eventsBound = false;
+      var capturedArgs = [];
       var POLL_INTERVAL_MS = 15000;
 
       function setStatus(msg, isError) {
@@ -99,6 +100,64 @@
           box.style.background = "#eef2ff";
           box.style.color = "#1e40af";
         }
+      }
+
+      // Deep-scan all candidate objects for MyGeotab's Map service (canvas / map / api)
+      function inspectForServices(candidates) {
+        var allCandidates = (candidates || []).slice();
+        if (typeof window !== "undefined") {
+          allCandidates.push(window);
+          if (window.service) allCandidates.push(window.service);
+          if (window.geotab) {
+            allCandidates.push(window.geotab);
+            if (window.geotab.service) allCandidates.push(window.geotab.service);
+            if (window.geotab.map) allCandidates.push(window.geotab.map);
+          }
+        }
+
+        for (var i = 0; i < allCandidates.length; i++) {
+          var obj = allCandidates[i];
+          if (!obj || typeof obj !== "object") continue;
+
+          if (!apiRef && typeof obj.call === "function") {
+            apiRef = obj;
+          }
+          if (!apiRef && obj.api && typeof obj.api.call === "function") {
+            apiRef = obj.api;
+          }
+          if (!canvasRef && obj.canvas && typeof obj.canvas.add === "function") {
+            canvasRef = obj.canvas;
+          }
+          if (!canvasRef && obj.service && obj.service.canvas && typeof obj.service.canvas.add === "function") {
+            canvasRef = obj.service.canvas;
+          }
+          if (!mapRef && obj.map && typeof obj.map === "object") {
+            mapRef = obj.map;
+          }
+          if (!mapRef && obj.service && obj.service.map) {
+            mapRef = obj.service.map;
+          }
+        }
+      }
+
+      function buildDiagnosticString() {
+        var parts = [];
+        for (var i = 0; i < capturedArgs.length; i++) {
+          var a = capturedArgs[i];
+          if (!a) {
+            parts.push("arg" + i + ":null");
+          } else if (a.nodeType) {
+            parts.push("arg" + i + ":DOM(" + a.tagName + ")");
+          } else if (typeof a === "object") {
+            parts.push("arg" + i + ":{" + Object.keys(a).slice(0, 12).join(",") + "}");
+          } else {
+            parts.push("arg" + i + ":" + typeof a);
+          }
+        }
+        if (typeof geotab !== "undefined" && geotab) {
+          parts.push("geotab:{" + Object.keys(geotab).slice(0, 12).join(",") + "}");
+        }
+        return parts.join(" | ");
       }
 
       function geotabGet(typeName, onSuccess, onError) {
@@ -127,7 +186,6 @@
         }
       }
 
-      // Build hierarchy of groups so selecting a parent group includes all sub-groups
       function buildGroupHierarchy(groups) {
         groupChildrenMap = {};
         groupNameMap = {};
@@ -177,7 +235,6 @@
         var previousVal = select.value || selectedGroupId;
         select.innerHTML = '<option value="ALL">All Groups (' + allZones.length + ' zones)</option>';
 
-        // Count how many zones belong to each group directly or via descendants
         var sorted = (groups || [])
           .filter(function (g) {
             return g && g.id && g.name && g.id !== "GroupCompanyId" && g.id !== "GroupNothingId";
@@ -318,7 +375,6 @@
         updateDrawnCount(0);
       }
 
-      // Customer-matched style: compact marker icon + crisp white label tag right beside it
       function createCustomerTagSvgDataUri(zoneName, count) {
         var shortName = zoneName.length > 22 ? (zoneName.substring(0, 20) + "..") : zoneName;
         var label = (showVehicleCount && count > 0) ? (shortName + " (" + count + ")") : shortName;
@@ -339,10 +395,8 @@
 
         var svg =
           '<svg xmlns="http://www.w3.org/2000/svg" width="' + totalWidth + '" height="' + height + '" viewBox="0 0 ' + totalWidth + ' ' + height + '">' +
-          // Small triangle/pin marker on the left (matches reference screenshot)
           '<polygon points="8,2 14,14 2,14" fill="' + markerColor + '" stroke="#ffffff" stroke-width="1"/>' +
           '<circle cx="8" cy="10" r="2" fill="#ffffff"/>' +
-          // Crisp white rectangular label box immediately to the right of the marker
           '<rect x="16" y="1" width="' + (tagWidth - 1) + '" height="' + (height - 2) + '" rx="2" ry="2" fill="' + tagBg + '" fill-opacity="0.95" stroke="' + tagBorder + '" stroke-width="1"/>' +
           '<text x="' + (16 + Math.round(tagWidth / 2)) + '" y="10" dominant-baseline="middle" text-anchor="middle" fill="' + textColor + '" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="600">' + escaped + '</text>' +
           '</svg>';
@@ -360,12 +414,14 @@
       }
 
       function renderVisibleBadges() {
+        inspectForServices(capturedArgs);
+
         if (!isVisible) {
           clearAllBadges();
           return;
         }
         if (!canvasRef || typeof canvasRef.add !== "function") {
-          setStatus("Zones filtered (" + filteredZones.length + "), canvas API unavailable.", true);
+          setStatus("Canvas unavailable. Diag: " + buildDiagnosticString(), true);
           return;
         }
 
@@ -384,7 +440,6 @@
           if (count > 0) {
             occupiedList.push(z);
           } else if (showEmptyZones) {
-            // If a specific group is selected and has <= 800 zones, show ALL of them even zoomed out!
             var showAllInGroup = (selectedGroupId !== "ALL" && filteredZones.length <= maxBadges);
             if (showAllInGroup || !bounds || (
               z._centroid.lat >= bounds.south &&
@@ -453,7 +508,6 @@
               url: tag.uri,
               width: tag.width,
               height: tag.height,
-              // Anchor the triangle tip right on the zone coordinate, label extends right
               offsetX: -8,
               offsetY: -9,
               zIndex: item.count > 0 ? 600 : 150
@@ -591,18 +645,19 @@
         refreshBtn.addEventListener("click", function () {
           clearAllBadges();
           started = false;
-          if (apiRef) {
-            startEngine(apiRef, canvasRef, mapRef);
-          }
+          startEngine(capturedArgs);
         });
         eventsBound = true;
       }
 
-      function startEngine(api, canvas, map) {
+      function startEngine(argsList) {
         bindUIEvents();
-        if (api && typeof api.call === "function") apiRef = api;
-        if (canvas) canvasRef = canvas;
-        if (map) mapRef = map;
+        if (argsList && argsList.length) {
+          for (var i = 0; i < argsList.length; i++) {
+            capturedArgs.push(argsList[i]);
+          }
+        }
+        inspectForServices(capturedArgs);
         if (!apiRef) return;
 
         if (!started) {
@@ -620,29 +675,20 @@
         }
       }
 
-      function addInEntry(arg1, arg2) {
-        bindUIEvents();
-        var foundApi = (arg2 && arg2.api) ? arg2.api : ((arg1 && arg1.call) ? arg1 : null);
-        var foundCanvas = (arg2 && arg2.canvas) ? arg2.canvas : ((arg1 && arg1.canvas) ? arg1.canvas : null);
-        var foundMap = (arg2 && arg2.map) ? arg2.map : ((arg1 && arg1.map) ? arg1.map : null);
-
-        startEngine(foundApi, foundCanvas, foundMap);
+      function addInEntry() {
+        var entryArgs = Array.prototype.slice.call(arguments);
+        startEngine(entryArgs);
 
         return {
-          initialize: function (freshApi, state, callback) {
-            bindUIEvents();
-            var a = (freshApi && freshApi.call) ? freshApi : foundApi;
-            var c = (state && state.canvas) ? state.canvas : foundCanvas;
-            var m = (state && state.map) ? state.map : foundMap;
-            startEngine(a, c, m);
-            if (typeof callback === "function") callback();
+          initialize: function () {
+            var initArgs = Array.prototype.slice.call(arguments);
+            startEngine(initArgs);
+            var lastArg = initArgs[initArgs.length - 1];
+            if (typeof lastArg === "function") lastArg();
           },
-          focus: function (freshApi, state) {
-            bindUIEvents();
-            var a = (freshApi && freshApi.call) ? freshApi : foundApi;
-            var c = (state && state.canvas) ? state.canvas : foundCanvas;
-            var m = (state && state.map) ? state.map : foundMap;
-            startEngine(a, c, m);
+          focus: function () {
+            var focusArgs = Array.prototype.slice.call(arguments);
+            startEngine(focusArgs);
           },
           blur: function () {
             clearAllBadges();
