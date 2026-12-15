@@ -74,7 +74,6 @@
       var groupNameMap = {};
       var selectedGroupId = "ALL";
       var latestOccupancy = {};
-      // activeBadges[zoneId] = { sig: "...", handle: markerObj }
       var activeBadges = {};
       var pollTimer = null;
       var viewportTimer = null;
@@ -86,6 +85,7 @@
       var apiRef = null;
       var serviceRef = null;
       var eventsBound = false;
+      var apiMode = "detecting";
       var POLL_INTERVAL_MS = 15000;
 
       function setStatus(msg, isError) {
@@ -315,7 +315,24 @@
         return null;
       }
 
-      // Remove a single marker using Geotab Map SDK handle or canvas/markers API
+      function getApiMethods(obj) {
+        if (!obj) return "none";
+        var keys = [];
+        for (var k in obj) {
+          keys.push(k);
+        }
+        var proto = Object.getPrototypeOf(obj);
+        if (proto && proto !== Object.prototype) {
+          var pKeys = Object.getOwnPropertyNames(proto);
+          for (var i = 0; i < pKeys.length; i++) {
+            if (pKeys[i] !== "constructor" && keys.indexOf(pKeys[i]) === -1) {
+              keys.push(pKeys[i]);
+            }
+          }
+        }
+        return keys.join(",") || "empty";
+      }
+
       function removeMarkerHandle(zoneId, entry) {
         if (!entry || !entry.handle) return;
         try {
@@ -323,50 +340,85 @@
             entry.handle.remove();
             return;
           }
-          if (serviceRef && serviceRef.canvas && typeof serviceRef.canvas.remove === "function") {
-            serviceRef.canvas.remove(entry.handle);
+          if (typeof entry.handle.delete === "function") {
+            entry.handle.delete();
             return;
           }
           if (serviceRef && serviceRef.markers && typeof serviceRef.markers.remove === "function") {
             serviceRef.markers.remove(entry.handle);
+            return;
+          }
+          if (serviceRef && serviceRef.canvas && typeof serviceRef.canvas.remove === "function") {
+            serviceRef.canvas.remove(entry.handle);
           }
         } catch (e) {}
       }
 
-      // Create a marker using MyGeotab's modern service.canvas.marker() API
       function addMarkerToMap(zone, tag) {
         var lat = zone._centroid.lat;
         var lng = zone._centroid.lng;
 
-        // Primary modern Geotab Map SDK method: service.canvas.marker(...)
-        if (serviceRef && serviceRef.canvas && typeof serviceRef.canvas.marker === "function") {
-          return serviceRef.canvas.marker({
-            lat: lat,
-            lng: lng,
-            icon: {
+        // 1. Check service.markers first (modern Geotab Map SDK markers service)
+        if (serviceRef && serviceRef.markers) {
+          if (typeof serviceRef.markers.add === "function") {
+            apiMode = "markers.add";
+            return serviceRef.markers.add({
+              id: "pzl-" + zone.id,
+              lat: lat,
+              lng: lng,
+              url: tag.uri,
+              width: tag.width,
+              height: tag.height,
+              offsetX: -8,
+              offsetY: -9,
+              icon: {
+                url: tag.uri,
+                width: tag.width,
+                height: tag.height,
+                offsetX: -8,
+                offsetY: -9
+              }
+            });
+          }
+          if (typeof serviceRef.markers.create === "function") {
+            apiMode = "markers.create";
+            return serviceRef.markers.create({
+              lat: lat,
+              lng: lng,
               url: tag.uri,
               width: tag.width,
               height: tag.height,
               offsetX: -8,
               offsetY: -9
-            }
-          });
+            });
+          }
         }
 
-        // Secondary Geotab Map SDK method: service.markers.add(...)
-        if (serviceRef && serviceRef.markers && typeof serviceRef.markers.add === "function") {
-          return serviceRef.markers.add({
-            id: "pzl-" + zone.id,
-            lat: lat,
-            lng: lng,
-            icon: {
+        // 2. Check service.canvas (flat url + nested icon so whichever schema Geotab reads works)
+        if (serviceRef && serviceRef.canvas) {
+          if (typeof serviceRef.canvas.marker === "function") {
+            apiMode = "canvas.marker";
+            return serviceRef.canvas.marker({
+              lat: lat,
+              lng: lng,
               url: tag.uri,
               width: tag.width,
               height: tag.height,
               offsetX: -8,
-              offsetY: -9
-            }
-          });
+              offsetY: -9,
+              icon: {
+                url: tag.uri,
+                width: tag.width,
+                height: tag.height,
+                offsetX: -8,
+                offsetY: -9
+              }
+            });
+          }
+          if (typeof serviceRef.canvas.path === "function") {
+            // Print available methods on canvas & markers so we see exact Geotab SDK signature
+            apiMode = "inspect";
+          }
         }
 
         return null;
@@ -381,7 +433,6 @@
         updateDrawnCount(0);
       }
 
-      // Customer-matched style: compact marker icon + crisp white label tag right beside it
       function createCustomerTagSvgDataUri(zoneName, count) {
         var shortName = zoneName.length > 22 ? (zoneName.substring(0, 20) + "..") : zoneName;
         var label = (showVehicleCount && count > 0) ? (shortName + " (" + count + ")") : shortName;
@@ -480,7 +531,6 @@
           };
         }
 
-        // Remove markers no longer in desired set
         var existingIds = Object.keys(activeBadges);
         for (var r = 0; r < existingIds.length; r++) {
           var zId = existingIds[r];
@@ -490,7 +540,6 @@
           }
         }
 
-        // Add or update markers
         var renderSigSuffix = showVehicleCount ? "-c1" : "-c0";
         var desiredZoneIds = Object.keys(desiredMap);
         for (var a = 0; a < desiredZoneIds.length; a++) {
@@ -509,16 +558,12 @@
           try {
             var handle = addMarkerToMap(item.zone, tag);
             if (!handle) {
-              var cKeys = serviceRef.canvas ? Object.keys(serviceRef.canvas).join(",") : "none";
-              var mKeys = serviceRef.markers ? Object.keys(serviceRef.markers).join(",") : "none";
-              setStatus("Marker call returned null. canvas:[" + cKeys + "] markers:[" + mKeys + "]", true);
+              setStatus("No marker handle. canvas:[" + getApiMethods(serviceRef.canvas) + "] markers:[" + getApiMethods(serviceRef.markers) + "]", true);
               return;
             }
             activeBadges[zoneId] = { sig: sig, handle: handle };
           } catch (err) {
-            var cKeysErr = serviceRef.canvas ? Object.keys(serviceRef.canvas).join(",") : "none";
-            var mKeysErr = serviceRef.markers ? Object.keys(serviceRef.markers).join(",") : "none";
-            setStatus("Marker error: " + err.message + " | canvas:[" + cKeysErr + "] markers:[" + mKeysErr + "]", true);
+            setStatus("Err (" + apiMode + "): " + err.message + " | canvas:[" + getApiMethods(serviceRef.canvas) + "] markers:[" + getApiMethods(serviceRef.markers) + "]", true);
             return;
           }
         }
@@ -526,7 +571,7 @@
         var drawnTotal = Object.keys(activeBadges).length;
         updateDrawnCount(drawnTotal);
         var groupLabel = selectedGroupId === "ALL" ? "All Groups" : (groupNameMap[selectedGroupId] || "Selected Group");
-        setStatus(groupLabel + ": " + drawnTotal + " labels shown");
+        setStatus(groupLabel + " (" + apiMode + "): " + drawnTotal + " labels shown | canvas:[" + getApiMethods(serviceRef.canvas) + "] markers:[" + getApiMethods(serviceRef.markers) + "]");
       }
 
       function updateDrawerStats(occupiedZones, totalVehiclesInZones) {
