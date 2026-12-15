@@ -3,88 +3,49 @@
 <head>
   <meta charset="utf-8" />
   <title>Persistent Zone Labels</title>
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background: #ffffff;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    #pzl-drawer {
-      padding: 16px;
-      color: #1f2937;
-      box-sizing: border-box;
-    }
-    .pzl-header {
-      font-size: 16px;
-      font-weight: 600;
-      margin-bottom: 12px;
-      border-bottom: 1px solid #e5e7eb;
-      padding-bottom: 8px;
-    }
-    .pzl-stat-card {
-      background: #f3f4f6;
-      border-radius: 6px;
-      padding: 10px 12px;
-      margin-bottom: 12px;
-      font-size: 13px;
-    }
-    .pzl-stat-row {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 4px;
-    }
-    .pzl-btn {
-      width: 100%;
-      padding: 8px 12px;
-      background: #111827;
-      color: #ffffff;
-      border: none;
-      border-radius: 6px;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-    .pzl-btn:hover { background: #374151; }
-    .pzl-toggle-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin: 12px 0;
-      font-size: 13px;
-    }
-    #pzl-status-box {
-      margin-top: 12px;
-      padding: 8px;
-      border-radius: 4px;
-      font-size: 11px;
-      background: #eef2ff;
-      color: #3730a3;
-      word-break: break-word;
-    }
-  </style>
 </head>
-<body>
-  <div id="pzl-drawer">
-    <div class="pzl-header">Persistent Zone Labels</div>
-    <div class="pzl-stat-card">
-      <div class="pzl-stat-row"><span>Cached Zones:</span><strong id="pzl-zone-count">0</strong></div>
-      <div class="pzl-stat-row"><span>Occupied Zones:</span><strong id="pzl-occupied-count">0</strong></div>
-      <div class="pzl-stat-row"><span>Vehicles in Zones:</span><strong id="pzl-vehicle-count">0</strong></div>
-      <div class="pzl-stat-row"><span>Last Poll:</span><strong id="pzl-last-poll">--</strong></div>
+<body style="margin:0;padding:0;background:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div id="pzl-drawer" style="padding:14px;color:#1f2937;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+    <div style="font-size:15px;font-weight:600;margin-bottom:12px;border-bottom:1px solid #e5e7eb;padding-bottom:8px;color:#111827;">
+      Persistent Zone Labels
     </div>
-    <div class="pzl-toggle-row">
-      <label for="pzl-toggle-labels">Show Map Badges</label>
-      <input type="checkbox" id="pzl-toggle-labels" checked />
+
+    <div style="background:#f3f4f6;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+        <span style="color:#4b5563;">Cached Zones:</span>
+        <strong id="pzl-zone-count" style="color:#111827;">0</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+        <span style="color:#4b5563;">Occupied Zones:</span>
+        <strong id="pzl-occupied-count" style="color:#111827;">0</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+        <span style="color:#4b5563;">Vehicles in Zones:</span>
+        <strong id="pzl-vehicle-count" style="color:#111827;">0</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;">
+        <span style="color:#4b5563;">Last Poll:</span>
+        <strong id="pzl-last-poll" style="color:#111827;">--</strong>
+      </div>
     </div>
-    <div class="pzl-toggle-row">
-      <label for="pzl-toggle-empty">Show Empty Zones</label>
-      <input type="checkbox" id="pzl-toggle-empty" checked />
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0;font-size:13px;">
+      <label for="pzl-toggle-labels" style="cursor:pointer;">Show Map Badges</label>
+      <input type="checkbox" id="pzl-toggle-labels" checked style="cursor:pointer;" />
     </div>
-    <button id="pzl-refresh-btn" class="pzl-btn">Refresh Zones & Vehicles</button>
-    <div id="pzl-status-box">Status: Waiting for MyGeotab handshake...</div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 14px 0;font-size:13px;">
+      <label for="pzl-toggle-empty" style="cursor:pointer;">Show Empty Zones</label>
+      <input type="checkbox" id="pzl-toggle-empty" checked style="cursor:pointer;" />
+    </div>
+
+    <button id="pzl-refresh-btn" style="width:100%;padding:9px 12px;background:#111827;color:#ffffff;border:none;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;">
+      Refresh Zones &amp; Vehicles
+    </button>
+
+    <div id="pzl-status-box" style="margin-top:12px;padding:8px 10px;border-radius:5px;font-size:11.5px;background:#eef2ff;color:#3730a3;word-break:break-word;">
+      Status: Waiting for MyGeotab handshake...
+    </div>
   </div>
 
   <script>
