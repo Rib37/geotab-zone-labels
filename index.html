@@ -10,18 +10,31 @@
       Persistent Zone Labels
     </div>
 
-    <div style="background:#f3f4f6;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px;">
-      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
-        <span style="color:#4b5563;">Cached Zones:</span>
+    <div style="margin-bottom:12px;">
+      <label for="pzl-group-select" style="display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:4px;">
+        Filter by Group:
+      </label>
+      <select id="pzl-group-select" style="width:100%;padding:7px 8px;border:1px solid #9ca3af;border-radius:5px;font-size:12.5px;background:#ffffff;color:#111827;">
+        <option value="ALL">All Groups (Australia-Wide)</option>
+      </select>
+    </div>
+
+    <div style="background:#f3f4f6;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <span style="color:#4b5563;">Zones in Group:</span>
         <strong id="pzl-zone-count" style="color:#111827;">0</strong>
       </div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
         <span style="color:#4b5563;">Occupied Zones:</span>
         <strong id="pzl-occupied-count" style="color:#111827;">0</strong>
       </div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
         <span style="color:#4b5563;">Vehicles in Zones:</span>
         <strong id="pzl-vehicle-count" style="color:#111827;">0</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <span style="color:#4b5563;">Labels Shown:</span>
+        <strong id="pzl-drawn-count" style="color:#111827;">0</strong>
       </div>
       <div style="display:flex;justify-content:space-between;">
         <span style="color:#4b5563;">Last Poll:</span>
@@ -29,35 +42,49 @@
       </div>
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0;font-size:13px;">
-      <label for="pzl-toggle-labels" style="cursor:pointer;">Show Map Badges</label>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0;font-size:12.5px;">
+      <label for="pzl-toggle-labels" style="cursor:pointer;">Show Zone Labels</label>
       <input type="checkbox" id="pzl-toggle-labels" checked style="cursor:pointer;" />
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 14px 0;font-size:13px;">
-      <label for="pzl-toggle-empty" style="cursor:pointer;">Show Empty Zones</label>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0;font-size:12.5px;">
+      <label for="pzl-toggle-empty" style="cursor:pointer;">Show Unoccupied Zones</label>
       <input type="checkbox" id="pzl-toggle-empty" checked style="cursor:pointer;" />
     </div>
 
-    <button id="pzl-refresh-btn" style="width:100%;padding:9px 12px;background:#111827;color:#ffffff;border:none;border-radius:6px;font-size:13px;font-weight:500;cursor:pointer;">
-      Refresh Zones &amp; Vehicles
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0 12px 0;font-size:12.5px;">
+      <label for="pzl-toggle-occ-count" style="cursor:pointer;">Show Vehicle Count</label>
+      <input type="checkbox" id="pzl-toggle-occ-count" checked style="cursor:pointer;" />
+    </div>
+
+    <button id="pzl-refresh-btn" style="width:100%;padding:8px 12px;background:#1d4ed8;color:#ffffff;border:none;border-radius:6px;font-size:12.5px;font-weight:600;cursor:pointer;">
+      Refresh Zones &amp; Groups
     </button>
 
-    <div id="pzl-status-box" style="margin-top:12px;padding:8px 10px;border-radius:5px;font-size:11.5px;background:#eef2ff;color:#3730a3;word-break:break-word;">
+    <div id="pzl-status-box" style="margin-top:10px;padding:8px 10px;border-radius:5px;font-size:11px;background:#eef2ff;color:#3730a3;word-break:break-word;">
       Status: Waiting for MyGeotab handshake...
     </div>
   </div>
 
   <script>
     (function () {
-      var zonesCache = [];
-      var badgeIds = [];
+      var allZones = [];
+      var filteredZones = [];
+      var groupChildrenMap = {};
+      var groupNameMap = {};
+      var selectedGroupId = "ALL";
+      var latestOccupancy = {};
+      var activeBadges = {};
       var pollTimer = null;
+      var viewportTimer = null;
       var isVisible = true;
       var showEmptyZones = true;
+      var showVehicleCount = true;
+      var maxBadges = 800;
       var started = false;
       var apiRef = null;
       var canvasRef = null;
+      var mapRef = null;
       var eventsBound = false;
       var POLL_INTERVAL_MS = 15000;
 
@@ -70,11 +97,10 @@
           box.style.color = "#991b1b";
         } else {
           box.style.background = "#eef2ff";
-          box.style.color = "#3730a3";
+          box.style.color = "#1e40af";
         }
       }
 
-      // Universal MyGeotab API wrapper (supports both Promise-based and callback-based api.call)
       function geotabGet(typeName, onSuccess, onError) {
         if (!apiRef || typeof apiRef.call !== "function") {
           if (onError) onError(new Error("API not ready"));
@@ -91,7 +117,6 @@
           settled = true;
           if (onError) onError(err);
         }
-
         try {
           var maybePromise = apiRef.call("Get", { typeName: typeName }, finishOk, finishErr);
           if (maybePromise && typeof maybePromise.then === "function") {
@@ -100,6 +125,110 @@
         } catch (ex) {
           finishErr(ex);
         }
+      }
+
+      // Build hierarchy of groups so selecting a parent group includes all sub-groups
+      function buildGroupHierarchy(groups) {
+        groupChildrenMap = {};
+        groupNameMap = {};
+        var list = groups || [];
+
+        for (var i = 0; i < list.length; i++) {
+          var g = list[i];
+          if (!g || !g.id) continue;
+          groupNameMap[g.id] = g.name || g.id;
+          if (!groupChildrenMap[g.id]) groupChildrenMap[g.id] = [];
+
+          if (Array.isArray(g.children)) {
+            for (var c = 0; c < g.children.length; c++) {
+              var childId = g.children[c].id;
+              if (childId) groupChildrenMap[g.id].push(childId);
+            }
+          }
+          if (g.parent && g.parent.id) {
+            var pId = g.parent.id;
+            if (!groupChildrenMap[pId]) groupChildrenMap[pId] = [];
+            if (groupChildrenMap[pId].indexOf(g.id) === -1) {
+              groupChildrenMap[pId].push(g.id);
+            }
+          }
+        }
+      }
+
+      function getDescendantGroupIds(rootId) {
+        var allowed = {};
+        var stack = [rootId];
+        while (stack.length > 0) {
+          var curr = stack.pop();
+          if (allowed[curr]) continue;
+          allowed[curr] = true;
+          var kids = groupChildrenMap[curr] || [];
+          for (var i = 0; i < kids.length; i++) {
+            stack.push(kids[i]);
+          }
+        }
+        return allowed;
+      }
+
+      function populateGroupDropdown(groups) {
+        var select = document.getElementById("pzl-group-select");
+        if (!select) return;
+
+        var previousVal = select.value || selectedGroupId;
+        select.innerHTML = '<option value="ALL">All Groups (' + allZones.length + ' zones)</option>';
+
+        // Count how many zones belong to each group directly or via descendants
+        var sorted = (groups || [])
+          .filter(function (g) {
+            return g && g.id && g.name && g.id !== "GroupCompanyId" && g.id !== "GroupNothingId";
+          })
+          .sort(function (a, b) {
+            return (a.name || "").localeCompare(b.name || "");
+          });
+
+        for (var i = 0; i < sorted.length; i++) {
+          var g = sorted[i];
+          var allowedSet = getDescendantGroupIds(g.id);
+          var count = 0;
+          for (var z = 0; z < allZones.length; z++) {
+            var zGroups = allZones[z].groups || [];
+            for (var zg = 0; zg < zGroups.length; zg++) {
+              if (allowedSet[zGroups[zg].id]) {
+                count++;
+                break;
+              }
+            }
+          }
+          if (count === 0) continue;
+
+          var opt = document.createElement("option");
+          opt.value = g.id;
+          opt.textContent = g.name + " (" + count + ")";
+          select.appendChild(opt);
+        }
+
+        if (previousVal) {
+          select.value = previousVal;
+          if (!select.value) select.value = "ALL";
+        }
+        selectedGroupId = select.value;
+      }
+
+      function applyGroupFilter() {
+        clearAllBadges();
+        if (selectedGroupId === "ALL") {
+          filteredZones = allZones.slice();
+        } else {
+          var allowedSet = getDescendantGroupIds(selectedGroupId);
+          filteredZones = allZones.filter(function (z) {
+            var zGroups = z.groups || [];
+            for (var i = 0; i < zGroups.length; i++) {
+              if (allowedSet[zGroups[i].id]) return true;
+            }
+            return false;
+          });
+        }
+        pollOccupancy();
       }
 
       function computeCentroid(points) {
@@ -142,71 +271,204 @@
         return inside;
       }
 
-      function clearBadges() {
-        if (!canvasRef || typeof canvasRef.remove !== "function") return;
-        for (var i = 0; i < badgeIds.length; i++) {
-          try { canvasRef.remove(badgeIds[i]); } catch (e) {}
-        }
-        badgeIds = [];
+      function getCurrentMapBounds() {
+        try {
+          if (mapRef && typeof mapRef.getBounds === "function") {
+            var b = mapRef.getBounds();
+            if (b && b.southwest && b.northeast) {
+              return {
+                south: b.southwest.lat,
+                west: b.southwest.lng,
+                north: b.northeast.lat,
+                east: b.northeast.lng
+              };
+            }
+          }
+        } catch (e) {}
+
+        try {
+          var href = window.location.href;
+          var match = href.match(/mapBounds:\(([^)]+)\)/);
+          if (match && match[1]) {
+            var nums = match[1].split(",").map(Number);
+            if (nums.length === 4 && !nums.some(isNaN)) {
+              return {
+                south: Math.min(nums[0], nums[2]),
+                west: Math.min(nums[1], nums[3]),
+                north: Math.max(nums[0], nums[2]),
+                east: Math.max(nums[1], nums[3])
+              };
+            }
+          }
+        } catch (e) {}
+        return null;
       }
 
-      function createPillSvgDataUri(zoneName, count) {
-        var label = count > 0 ? (zoneName + " (" + count + ")") : zoneName;
+      function clearAllBadges() {
+        if (!canvasRef) return;
+        var ids = Object.keys(activeBadges);
+        for (var i = 0; i < ids.length; i++) {
+          try {
+            if (typeof canvasRef.remove === "function") {
+              canvasRef.remove(ids[i]);
+            }
+          } catch (e) {}
+        }
+        activeBadges = {};
+        updateDrawnCount(0);
+      }
+
+      // Customer-matched style: compact marker icon + crisp white label tag right beside it
+      function createCustomerTagSvgDataUri(zoneName, count) {
+        var shortName = zoneName.length > 22 ? (zoneName.substring(0, 20) + "..") : zoneName;
+        var label = (showVehicleCount && count > 0) ? (shortName + " (" + count + ")") : shortName;
         var escaped = label
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;");
 
-        var width = Math.max(64, Math.round(label.length * 6.8 + 20));
-        var height = 26;
-        var bg = count > 0 ? "#111827" : "#374151";
-        var border = count > 0 ? "#38bdf8" : "#6b7280";
+        var iconWidth = 16;
+        var tagWidth = Math.max(36, Math.round(label.length * 6.0 + 10));
+        var totalWidth = iconWidth + tagWidth + 2;
+        var height = 18;
 
-        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">' +
-          '<rect x="1" y="1" width="' + (width - 2) + '" height="' + (height - 2) + '" rx="12" ry="12" fill="' + bg + '" fill-opacity="0.92" stroke="' + border + '" stroke-width="1.5"/>' +
-          '<text x="50%" y="53%" dominant-baseline="middle" text-anchor="middle" fill="#f9fafb" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif" font-size="11.5" font-weight="600">' + escaped + '</text></svg>';
+        var markerColor = count > 0 ? "#dc2626" : "#1d4ed8";
+        var tagBg = count > 0 ? "#fef2f2" : "#ffffff";
+        var tagBorder = count > 0 ? "#ef4444" : "#cbd5e1";
+        var textColor = count > 0 ? "#991b1b" : "#1e293b";
+
+        var svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="' + totalWidth + '" height="' + height + '" viewBox="0 0 ' + totalWidth + ' ' + height + '">' +
+          // Small triangle/pin marker on the left (matches reference screenshot)
+          '<polygon points="8,2 14,14 2,14" fill="' + markerColor + '" stroke="#ffffff" stroke-width="1"/>' +
+          '<circle cx="8" cy="10" r="2" fill="#ffffff"/>' +
+          // Crisp white rectangular label box immediately to the right of the marker
+          '<rect x="16" y="1" width="' + (tagWidth - 1) + '" height="' + (height - 2) + '" rx="2" ry="2" fill="' + tagBg + '" fill-opacity="0.95" stroke="' + tagBorder + '" stroke-width="1"/>' +
+          '<text x="' + (16 + Math.round(tagWidth / 2)) + '" y="10" dominant-baseline="middle" text-anchor="middle" fill="' + textColor + '" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="600">' + escaped + '</text>' +
+          '</svg>';
 
         return {
           uri: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg),
-          width: width,
+          width: totalWidth,
           height: height
         };
       }
 
-      function renderBadges(occupancyCounts) {
-        clearBadges();
-        if (!isVisible) return;
+      function updateDrawnCount(count) {
+        var drawnEl = document.getElementById("pzl-drawn-count");
+        if (drawnEl) drawnEl.textContent = String(count);
+      }
+
+      function renderVisibleBadges() {
+        if (!isVisible) {
+          clearAllBadges();
+          return;
+        }
         if (!canvasRef || typeof canvasRef.add !== "function") {
-          setStatus("Zones loaded (" + zonesCache.length + "), but canvas API unavailable.", true);
+          setStatus("Zones filtered (" + filteredZones.length + "), canvas API unavailable.", true);
           return;
         }
 
-        for (var i = 0; i < zonesCache.length; i++) {
-          var zone = zonesCache[i];
-          var count = occupancyCounts[zone.id] || 0;
-          if (!showEmptyZones && count === 0) continue;
-          if (!zone._centroid) continue;
+        var bounds = getCurrentMapBounds();
+        var centerLat = bounds ? (bounds.north + bounds.south) / 2 : null;
+        var centerLng = bounds ? (bounds.east + bounds.west) / 2 : null;
 
-          var pill = createPillSvgDataUri(zone.name, count);
-          var elementId = "pzl-badge-" + zone.id;
+        var occupiedList = [];
+        var emptyList = [];
 
+        for (var i = 0; i < filteredZones.length; i++) {
+          var z = filteredZones[i];
+          if (!z._centroid) continue;
+          var count = latestOccupancy[z.id] || 0;
+
+          if (count > 0) {
+            occupiedList.push(z);
+          } else if (showEmptyZones) {
+            // If a specific group is selected and has <= 800 zones, show ALL of them even zoomed out!
+            var showAllInGroup = (selectedGroupId !== "ALL" && filteredZones.length <= maxBadges);
+            if (showAllInGroup || !bounds || (
+              z._centroid.lat >= bounds.south &&
+              z._centroid.lat <= bounds.north &&
+              z._centroid.lng >= bounds.west &&
+              z._centroid.lng <= bounds.east
+            )) {
+              if (centerLat !== null) {
+                var dLat = z._centroid.lat - centerLat;
+                var dLng = z._centroid.lng - centerLng;
+                z._distSq = dLat * dLat + dLng * dLng;
+              } else {
+                z._distSq = 0;
+              }
+              emptyList.push(z);
+            }
+          }
+        }
+
+        if (emptyList.length > 1) {
+          emptyList.sort(function (a, b) { return a._distSq - b._distSq; });
+        }
+
+        var remainingSlots = Math.max(0, maxBadges - occupiedList.length);
+        var selectedZones = occupiedList.concat(emptyList.slice(0, remainingSlots));
+
+        var desiredMap = {};
+        for (var s = 0; s < selectedZones.length; s++) {
+          var sz = selectedZones[s];
+          desiredMap[sz.id] = {
+            zone: sz,
+            count: latestOccupancy[sz.id] || 0
+          };
+        }
+
+        var existingIds = Object.keys(activeBadges);
+        for (var r = 0; r < existingIds.length; r++) {
+          var badgeKey = existingIds[r];
+          var zId = badgeKey.replace("pzl-badge-", "");
+          if (!desiredMap[zId]) {
+            try { canvasRef.remove(badgeKey); } catch (e) {}
+            delete activeBadges[badgeKey];
+          }
+        }
+
+        var renderSigSuffix = showVehicleCount ? "-c1" : "-c0";
+        var desiredZoneIds = Object.keys(desiredMap);
+        for (var a = 0; a < desiredZoneIds.length; a++) {
+          var zoneId = desiredZoneIds[a];
+          var item = desiredMap[zoneId];
+          var elementId = "pzl-badge-" + zoneId;
+          var sig = item.count + renderSigSuffix;
+
+          if (activeBadges[elementId] === sig) continue;
+
+          if (activeBadges[elementId] !== undefined) {
+            try { canvasRef.remove(elementId); } catch (e) {}
+          }
+
+          var tag = createCustomerTagSvgDataUri(item.zone.name, item.count);
           try {
             canvasRef.add({
               id: elementId,
-              lat: zone._centroid.lat,
-              lng: zone._centroid.lng,
-              url: pill.uri,
-              width: pill.width,
-              height: pill.height,
-              offsetX: -Math.round(pill.width / 2),
-              offsetY: -Math.round(pill.height / 2),
-              zIndex: count > 0 ? 500 : 100
+              lat: item.zone._centroid.lat,
+              lng: item.zone._centroid.lng,
+              url: tag.uri,
+              width: tag.width,
+              height: tag.height,
+              // Anchor the triangle tip right on the zone coordinate, label extends right
+              offsetX: -8,
+              offsetY: -9,
+              zIndex: item.count > 0 ? 600 : 150
             });
-            badgeIds.push(elementId);
+            activeBadges[elementId] = sig;
           } catch (err) {
             setStatus("Canvas error: " + err.message, true);
+            break;
           }
         }
+
+        var drawnTotal = Object.keys(activeBadges).length;
+        updateDrawnCount(drawnTotal);
+        var groupLabel = selectedGroupId === "ALL" ? "All Groups" : (groupNameMap[selectedGroupId] || "Selected Group");
+        setStatus(groupLabel + ": " + drawnTotal + " labels shown");
       }
 
       function updateDrawerStats(occupiedZones, totalVehiclesInZones) {
@@ -215,14 +477,20 @@
         var vehCountEl = document.getElementById("pzl-vehicle-count");
         var lastPollEl = document.getElementById("pzl-last-poll");
 
-        if (zoneCountEl) zoneCountEl.textContent = String(zonesCache.length);
+        if (zoneCountEl) zoneCountEl.textContent = String(filteredZones.length);
         if (occCountEl) occCountEl.textContent = String(occupiedZones);
         if (vehCountEl) vehCountEl.textContent = String(totalVehiclesInZones);
         if (lastPollEl) lastPollEl.textContent = new Date().toLocaleTimeString();
       }
 
       function pollOccupancy() {
-        if (zonesCache.length === 0 || !apiRef) return;
+        if (!apiRef) return;
+        if (filteredZones.length === 0) {
+          latestOccupancy = {};
+          updateDrawerStats(0, 0);
+          renderVisibleBadges();
+          return;
+        }
 
         geotabGet(
           "DeviceStatusInfo",
@@ -236,8 +504,8 @@
               if (typeof status.latitude !== "number" || typeof status.longitude !== "number") {
                 continue;
               }
-              for (var z = 0; z < zonesCache.length; z++) {
-                var zone = zonesCache[z];
+              for (var z = 0; z < filteredZones.length; z++) {
+                var zone = filteredZones[z];
                 if (isPointInZone(status.latitude, status.longitude, zone)) {
                   occupancyCounts[zone.id] = (occupancyCounts[zone.id] || 0) + 1;
                   totalVehiclesInZones++;
@@ -245,11 +513,9 @@
               }
             }
 
+            latestOccupancy = occupancyCounts;
             updateDrawerStats(Object.keys(occupancyCounts).length, totalVehiclesInZones);
-            renderBadges(occupancyCounts);
-            if (canvasRef) {
-              setStatus("Active (" + zonesCache.length + " zones)");
-            }
+            renderVisibleBadges();
           },
           function (err) {
             setStatus("Vehicle poll error: " + (err && err.message ? err.message : "failed"), true);
@@ -257,84 +523,100 @@
         );
       }
 
-      function loadZones() {
+      function loadZonesAndGroups() {
         if (!apiRef) {
           setStatus("Waiting for API connection...", true);
           return;
         }
-        setStatus("Loading zones...");
-        var gotResponse = false;
-
-        setTimeout(function () {
-          if (!gotResponse) {
-            setStatus("Zone API call timed out — click Refresh to retry.", true);
-          }
-        }, 8000);
+        setStatus("Loading groups & zones...");
 
         geotabGet(
-          "Zone",
-          function (rawZones) {
-            gotResponse = true;
-            zonesCache = [];
-            var list = rawZones || [];
-            for (var i = 0; i < list.length; i++) {
-              var z = list[i];
-              if (z.displayed !== false && Array.isArray(z.points) && z.points.length >= 3) {
-                z._centroid = computeCentroid(z.points);
-                z._bbox = computeBoundingBox(z.points);
-                zonesCache.push(z);
+          "Group",
+          function (rawGroups) {
+            buildGroupHierarchy(rawGroups);
+
+            geotabGet(
+              "Zone",
+              function (rawZones) {
+                allZones = [];
+                var list = rawZones || [];
+                for (var i = 0; i < list.length; i++) {
+                  var z = list[i];
+                  if (z.displayed !== false && Array.isArray(z.points) && z.points.length >= 3) {
+                    z._centroid = computeCentroid(z.points);
+                    z._bbox = computeBoundingBox(z.points);
+                    allZones.push(z);
+                  }
+                }
+                populateGroupDropdown(rawGroups);
+                applyGroupFilter();
+              },
+              function (err) {
+                setStatus("Zone load error: " + (err && err.message ? err.message : "failed"), true);
               }
-            }
-            updateDrawerStats(0, 0);
-            setStatus("Loaded " + zonesCache.length + " zones, checking vehicles...");
-            pollOccupancy();
+            );
           },
           function (err) {
-            gotResponse = true;
-            setStatus("Zone load error: " + (err && err.message ? err.message : JSON.stringify(err)), true);
+            setStatus("Group load error: " + (err && err.message ? err.message : "failed"), true);
           }
         );
       }
 
       function bindUIEvents() {
         if (eventsBound) return;
+        var groupSelect = document.getElementById("pzl-group-select");
         var toggleLabels = document.getElementById("pzl-toggle-labels");
         var toggleEmpty = document.getElementById("pzl-toggle-empty");
+        var toggleOccCount = document.getElementById("pzl-toggle-occ-count");
         var refreshBtn = document.getElementById("pzl-refresh-btn");
 
-        if (!toggleLabels || !toggleEmpty || !refreshBtn) return;
+        if (!groupSelect || !toggleLabels || !toggleEmpty || !toggleOccCount || !refreshBtn) return;
 
+        groupSelect.addEventListener("change", function (e) {
+          selectedGroupId = e.target.value;
+          applyGroupFilter();
+        });
         toggleLabels.addEventListener("change", function (e) {
           isVisible = e.target.checked;
-          if (!isVisible) clearBadges();
-          else pollOccupancy();
+          renderVisibleBadges();
         });
         toggleEmpty.addEventListener("change", function (e) {
           showEmptyZones = e.target.checked;
-          pollOccupancy();
+          renderVisibleBadges();
+        });
+        toggleOccCount.addEventListener("change", function (e) {
+          showVehicleCount = e.target.checked;
+          renderVisibleBadges();
         });
         refreshBtn.addEventListener("click", function () {
+          clearAllBadges();
           started = false;
           if (apiRef) {
-            startEngine(apiRef, canvasRef);
-          } else {
-            setStatus("Still waiting for MyGeotab API object", true);
+            startEngine(apiRef, canvasRef, mapRef);
           }
         });
         eventsBound = true;
       }
 
-      function startEngine(api, canvas) {
+      function startEngine(api, canvas, map) {
         bindUIEvents();
         if (api && typeof api.call === "function") apiRef = api;
         if (canvas) canvasRef = canvas;
+        if (map) mapRef = map;
         if (!apiRef) return;
 
         if (!started) {
           started = true;
-          loadZones();
+          loadZonesAndGroups();
           if (pollTimer) clearInterval(pollTimer);
           pollTimer = setInterval(pollOccupancy, POLL_INTERVAL_MS);
+
+          if (viewportTimer) clearInterval(viewportTimer);
+          viewportTimer = setInterval(function () {
+            if (isVisible && filteredZones.length > 0) {
+              renderVisibleBadges();
+            }
+          }, 1500);
         }
       }
 
@@ -342,25 +624,28 @@
         bindUIEvents();
         var foundApi = (arg2 && arg2.api) ? arg2.api : ((arg1 && arg1.call) ? arg1 : null);
         var foundCanvas = (arg2 && arg2.canvas) ? arg2.canvas : ((arg1 && arg1.canvas) ? arg1.canvas : null);
-        setStatus("Factory called! api=" + !!foundApi + ", canvas=" + !!foundCanvas);
-        startEngine(foundApi, foundCanvas);
+        var foundMap = (arg2 && arg2.map) ? arg2.map : ((arg1 && arg1.map) ? arg1.map : null);
+
+        startEngine(foundApi, foundCanvas, foundMap);
 
         return {
           initialize: function (freshApi, state, callback) {
             bindUIEvents();
             var a = (freshApi && freshApi.call) ? freshApi : foundApi;
             var c = (state && state.canvas) ? state.canvas : foundCanvas;
-            startEngine(a, c);
+            var m = (state && state.map) ? state.map : foundMap;
+            startEngine(a, c, m);
             if (typeof callback === "function") callback();
           },
           focus: function (freshApi, state) {
             bindUIEvents();
             var a = (freshApi && freshApi.call) ? freshApi : foundApi;
             var c = (state && state.canvas) ? state.canvas : foundCanvas;
-            startEngine(a, c);
+            var m = (state && state.map) ? state.map : foundMap;
+            startEngine(a, c, m);
           },
           blur: function () {
-            clearBadges();
+            clearAllBadges();
           }
         };
       }
